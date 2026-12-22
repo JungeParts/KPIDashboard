@@ -1509,6 +1509,7 @@ async function refreshTrendData() {
          if (setupCallout) setupCallout.hidden = false;
          if (tableDetails) tableDetails.hidden = true;
          if (grid) grid.innerHTML = "";
+         showAveragePanel(false);
          if (state.nav === "trends") setMetaLine("Data through —");
       } else {
          if (setupCallout) setupCallout.hidden = true;
@@ -1529,6 +1530,7 @@ async function refreshTrendData() {
       if (setupCallout) setupCallout.hidden = false;
       document.getElementById("dataTableDetails").hidden = true;
       if (grid) grid.innerHTML = "";
+      showAveragePanel(false);
       if (state.nav === "trends") {
          const timeText = new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
          setMetaLine(`Refresh failed at ${timeText} — showing last known data`, true);
@@ -1557,6 +1559,66 @@ function renderTrendAll() {
    const rows = getFilteredTrendHistory();
    renderTrendGrid(rows);
    renderTrendDataTable(rows);
+   renderAveragePanel();
+}
+
+function showAveragePanel(visible) {
+   document.getElementById("avgPanel").hidden = !visible;
+   document.getElementById("trendsLayout").classList.toggle("no-panel", !visible);
+}
+
+/** Rows in the trailing `windowValue` calendar days, counting back from the newest row. */
+function getAverageWindowRows(windowValue) {
+   const history = trendState.fullHistory;
+   if (windowValue === "all" || !history.length) return history;
+
+   // The half day of slack keeps daylight-saving shifts from moving the cutoff.
+   const latest = history[history.length - 1].date.getTime();
+   const cutoff = latest - (Number(windowValue) - 0.5) * 24 * 60 * 60 * 1000;
+   return history.filter((row) => row.date.getTime() >= cutoff);
+}
+
+/**
+ * Side panel: each metric's trailing average, and how its latest reading compares.
+ * Uses the full history, so the Date range filter on the charts doesn't clip it.
+ */
+function renderAveragePanel() {
+   const rows = getAverageWindowRows(document.getElementById("avgWindowSelect").value);
+   showAveragePanel(rows.length > 0);
+   if (!rows.length) return;
+
+   document.getElementById("avgPanelNote").textContent =
+      `${formatDateShort(rows[0].date)} – ${formatDateShort(rows[rows.length - 1].date)} · ` +
+      `${rows.length} ${rows.length === 1 ? "entry" : "entries"}`;
+
+   document.getElementById("avgList").innerHTML = TREND_METRICS.map((metric) => {
+      // Blank cells are missing readings, not zeros, so leave them out of the average.
+      const values = rows
+         .map((row) => getFieldValue(row.raw, metric.fields))
+         .filter((raw) => /\d/.test(raw))
+         .map(parseNumber);
+
+      if (!values.length) {
+         return `<li><span class="avg-label">${escapeHtml(metric.label)}</span><span class="avg-value">—</span></li>`;
+      }
+
+      const round = (v) => Math.round(v * 100) / 100;
+      const format = metric.axisFormat || metric.format;
+      const average = round(values.reduce((sum, v) => sum + v, 0) / values.length);
+      const latest = values[values.length - 1];
+      const delta = round(latest - average);
+
+      const arrow = delta > 0 ? "▲" : delta < 0 ? "▼" : "▬";
+      const isGood = metric.goodDirection === "up" ? delta > 0 : delta < 0;
+      const tone = !metric.goodDirection || delta === 0 ? "" : isGood ? " good" : " bad";
+
+      return `<li>
+         <span class="avg-label">${escapeHtml(metric.label)}</span>
+         <span class="avg-value">${format(average)}</span>
+         <span class="avg-latest">Latest ${format(latest)}</span>
+         <span class="avg-delta${tone}">${arrow} ${format(Math.abs(delta))} vs avg</span>
+      </li>`;
+   }).join("");
 }
 
 const CHART_W = 320;
@@ -1883,6 +1945,8 @@ function renderTrendDataTable(rows) {
 document.getElementById("rangeSelect").addEventListener("change", () => {
    if (trendState.fullHistory.length) renderTrendAll();
 });
+
+document.getElementById("avgWindowSelect").addEventListener("change", renderAveragePanel);
 
 // ==========================================
 // FORD BASE NUMBER SEARCH
